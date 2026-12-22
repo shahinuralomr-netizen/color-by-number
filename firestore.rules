@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Put YOUR admin email here (same as ADMIN_EMAIL in the HTML file).
+    // The admin email must be verified (Google sign-in is verified automatically).
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'you@example.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasCfg() { return exists(/databases/$(database)/documents/settings/app); }
+    function cfg()    { return get(/databases/$(database)/documents/settings/app).data; }
+    function freeCredits() { return hasCfg() ? cfg().get('freeCredits', 10) : 10; }
+    function downloadCost() { return hasCfg() ? cfg().get('downloadCost', 1) : 1; }
+    function signupOpen() { return !hasCfg() || cfg().get('allowSignup', true) == true; }
+
+    // Site settings: everyone can read, only the admin can change.
+    match /settings/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      function notBlocked() { return resource.data.get('blocked', false) == false; }
+
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+
+      // A new user creates only their own record, with the free starting credits.
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && signupOpen()
+        && request.resource.data.keys().hasOnly(['email','name','provider','credits','loginCount','downloads','lastLogin','createdAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.credits == freeCredits()
+        && request.resource.data.loginCount == 1
+        && request.resource.data.downloads == 0
+        && request.resource.data.lastLogin == request.time
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isAdmin()
+        // a user may only record a login...
+        || (request.auth.uid == uid && notBlocked()
+            && changed().hasOnly(['lastLogin','loginCount'])
+            && request.resource.data.lastLogin == request.time
+            && request.resource.data.loginCount == resource.data.loginCount + 1)
+        // ...or spend exactly the download cost, one download at a time.
+        || (request.auth.uid == uid && notBlocked()
+            && changed().hasOnly(['credits','downloads'])
+            && resource.data.credits >= downloadCost()
+            && request.resource.data.credits == resource.data.credits - downloadCost()
+            && request.resource.data.downloads == resource.data.get('downloads', 0) + 1);
+
+      allow delete: if isAdmin();
+    }
+
+    // Sign-in history: users add their own entry, only the admin reads it.
+    match /logins/{id} {
+      allow read, delete: if isAdmin();
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid','email','name','provider','at'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.at == request.time;
+    }
+  }
+}
