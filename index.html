@@ -924,8 +924,10 @@ function friendly(code){
     case 'auth/invalid-email': return 'Enter a valid email address.';
     case 'auth/too-many-requests': return 'Too many attempts. Please wait a bit and try again.';
     case 'auth/network-request-failed': return 'Network problem. Check your connection.';
-    case 'auth/popup-closed-by-user': case 'auth/cancelled-popup-request': return '';
-    default: return 'Something went wrong. Please try again.';
+    case 'auth/popup-closed-by-user': case 'auth/cancelled-popup-request': return 'The Google window was closed before finishing. Allow pop-ups for this site and try again.';
+    case 'auth/popup-blocked': return 'Your browser blocked the Google window. Allow pop-ups for this site (icon at the right of the address bar) and try again.';
+    case 'auth/unauthorized-domain': return 'This website address is not authorised in Firebase yet.';
+    default: return 'Something went wrong (' + (code || 'unknown') + '). Please try again.';
   }
 }
 $('swBtn').addEventListener('click', () => setMode(mode === 'in' ? 'up' : 'in'));
@@ -1056,7 +1058,8 @@ if (configured) {
     try { await ensureProfile(user); }
     catch (ex) {
       const has = await getDoc(doc(db, 'users', user.uid)).then(x => x.exists()).catch(() => true);
-      if (!has) { notice = 'Sign-ups are closed right now.'; signOut(auth); return; }
+      console.error(ex);
+      if (!has) { notice = S.allowSignup === false ? 'Sign-ups are closed right now.' : 'Could not set up your account (' + ((ex && (ex.code || ex.message)) || 'unknown') + '). Please tell the site owner.'; signOut(auth); return; }
     }
     unsubDoc = onSnapshot(doc(db, 'users', user.uid), (snap) => {
       const d = snap.exists() ? snap.data() : {};
